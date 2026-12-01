@@ -431,6 +431,17 @@
         <div id="panel-log" class="card hidden">
           <h2 class="sec">原木按方（砍倒的原木）</h2>
           <div id="lg-edit" class="editbanner hidden">正在编辑清单里的一条，改完点「保存修改」。</div>
+          <div style="background:var(--surface2); border-radius:14px; padding:12px; margin-bottom:4px;">
+            <p style="font-size:16px; font-weight:800; margin:0;">材积按 GB/T 4814-2013 四式计算（结果旁标注所用公式）</p>
+            <ul class="plain" style="font-size:14px; margin-top:6px;">
+              <li><b>式(1) 短原木：</b>检尺长 0.5–1.9m、检尺径 8–120cm：V = 0.8×L×(D+0.5L)²÷10000</li>
+              <li><b>式(2) 小径原木：</b>检尺长 2.0–10.0m、检尺径 4–13cm：V = 0.7854×L×(D+0.45L+0.2)²÷10000</li>
+              <li><b>式(3) 普通原木：</b>检尺长 2.0–10.0m、检尺径 14–120cm：V = 0.7854×L×[D+0.5L+0.005L²+0.000125L×(14−L)²×(D−10)]²÷10000</li>
+              <li><b>式(4) 超长原木：</b>检尺长 10.2m 以上、检尺径 14–120cm：V = 0.8×L×(D+0.5L)²÷10000</li>
+              <li><b>检尺径进级：</b>4–13cm 按 1cm 进级，14cm 以上按 2cm 进级——量出的小数先按进级取整再算，才和买家的检尺对得上。</li>
+              <li><b>修约：</b>单根材积径 4–7cm 保留 4 位小数、8cm 以上保留 3 位；总材积保留 3 位；金额保留 2 位。超出上面范围的输入会醒目提示，结果仅供参考。</li>
+            </ul>
+          </div>
           <div id="lg-species"></div>
           <div class="field">
             <label class="flabel" for="lg-price">单价（全批共用）<span class="unit">（元/方）</span></label>
@@ -630,16 +641,82 @@
           return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
         });
       }
-      /** 国标原木材积公式 GB/T 4814（与全栈版一致） */
-      function logVolume(d, l) {
-        if (d <= 0 || l <= 0) return 0;
-        if (d <= 12) {
-          var dd = d + 0.5 * l;
-          return (0.7854 * l * dd * dd) / 10000;
+      /**
+       * 国标原木材积 GB/T 4814-2013 四式（严格按标准适用范围）：
+       * 式(1) 短原木：检尺长 0.5–1.9m、检尺径 8–120cm：V = 0.8×L×(D+0.5L)²÷10000
+       * 式(2) 小径原木：检尺长 2.0–10.0m、检尺径 4–13cm：V = 0.7854×L×(D+0.45L+0.2)²÷10000
+       * 式(3) 普通原木：检尺长 2.0–10.0m、检尺径 14–120cm：V = 0.7854×L×[D+0.5L+0.005L²+0.000125L×(14−L)²×(D−10)]²÷10000
+       * 式(4) 超长原木：检尺长 10.2m以上、检尺径 14–120cm：V = 0.8×L×(D+0.5L)²÷10000
+       * 判定顺序：先按长度分（<2m 用式1；2–10m 按径分式2/式3；≥10.2m 用式4）。
+       * 范围外（径<4 或 >120、长<0.5、长在 1.9–2.0 或 10.0–10.2 空档、短原木径<8 等）
+       * 仍按最接近的公式计算，但标记 outOfRange，界面醒目提示「超出国标公式适用范围，结果仅供参考」。
+       * 修约：单根材积检尺径 4–7cm 保留 4 位小数、8cm 以上保留 3 位；总材积保留 3 位；金额保留 2 位。
+       * 检尺径进级：4–13cm 按 1cm 进级，14cm 以上按 2cm 进级（不足进级舍去，足进级进上）。
+       */
+      function logVolumeDetail(d, l) {
+        if (!(d > 0) || !(l > 0)) return { v: 0, formula: null, outOfRange: false, reason: "" };
+        var formula = null;
+        var reasons = [];
+        if (l < 0.5) {
+          formula = 1;
+          reasons.push("检尺长小于 0.5m");
+        } else if (l <= 1.9) {
+          formula = 1;
+          if (d < 8) reasons.push("短原木检尺径小于 8cm");
+          if (d > 120) reasons.push("检尺径大于 120cm");
+        } else if (l < 2.0) {
+          /* 1.9–2.0m 空档：按最接近的公式算 */
+          if (l < 1.95) formula = 1;
+          else formula = d < 14 ? 2 : 3;
+          reasons.push("检尺长在 1.9–2.0m 空档");
+        } else if (l <= 10.0) {
+          if (d <= 13) {
+            formula = 2;
+            if (d < 4) reasons.push("检尺径小于 4cm");
+          } else if (d >= 14) {
+            formula = 3;
+            if (d > 120) reasons.push("检尺径大于 120cm");
+          } else {
+            /* 13–14cm 之间：按最接近的公式算 */
+            formula = d < 13.5 ? 2 : 3;
+            reasons.push("检尺径在 13–14cm 之间，不符合进级档");
+          }
+        } else if (l < 10.2) {
+          /* 10.0–10.2m 空档：按最接近的公式算 */
+          if (l < 10.1) formula = d < 14 ? 2 : 3;
+          else formula = 4;
+          reasons.push("检尺长在 10.0–10.2m 空档");
+        } else {
+          formula = 4;
+          if (d < 14) reasons.push("超长原木检尺径小于 14cm");
+          if (d > 120) reasons.push("检尺径大于 120cm");
         }
-        var inner = d + 0.5 * l + 0.005 * l * l + 0.000125 * l * Math.pow(14 - l, 2) * (d - 10);
-        return (0.7854 * l * inner * inner) / 10000;
+        if (d < 4 && reasons.join("").indexOf("小于 4cm") < 0 && formula !== 1 && formula !== 4) reasons.push("检尺径小于 4cm");
+        if (d < 4 && (formula === 4)) reasons.push("检尺径小于 4cm");
+        var v = 0;
+        if (formula === 1 || formula === 4) {
+          var a = d + 0.5 * l;
+          v = (0.8 * l * a * a) / 10000;
+        } else if (formula === 2) {
+          var b = d + 0.45 * l + 0.2;
+          v = (0.7854 * l * b * b) / 10000;
+        } else {
+          var inner = d + 0.5 * l + 0.005 * l * l + 0.000125 * l * Math.pow(14 - l, 2) * (d - 10);
+          v = (0.7854 * l * inner * inner) / 10000;
+        }
+        return { v: v, formula: formula, outOfRange: reasons.length > 0, reason: reasons.join("；") };
       }
+      function logVolume(d, l) { return logVolumeDetail(d, l).v; }
+      function logFormulaLabel(f) {
+        if (f === 1) return "式(1) 短原木";
+        if (f === 2) return "式(2) 小径原木";
+        if (f === 3) return "式(3) 普通原木";
+        if (f === 4) return "式(4) 超长原木";
+        return "";
+      }
+      /* 单根材积修约位数：检尺径 4–7cm 保留 4 位，8cm 以上保留 3 位 */
+      function logSingleDigits(d) { return d < 8 ? 4 : 3; }
+      function fmtLogSingle(v, d) { return fmt(v, logSingleDigits(d)); }
       function rangeMedian(lo, hi) {
         if (lo != null && hi != null) return (lo + hi) / 2;
         return lo != null ? lo : hi;
@@ -1080,21 +1157,30 @@
         var d = num(el("lg-d").value);
         var l = num(el("lg-l").value);
         var count = num(el("lg-count").value);
-        var singleV = logVolume(d, l);
+        var det = logVolumeDetail(d, l);
+        var singleV = det.v;
         var totalV = singleV * count;
-        return { d: d, l: l, count: count, singleV: singleV, totalV: totalV, tons: totalV * lgDensity(), amount: totalV * lgPrice(), valid: d > 0 && l > 0 && count > 0 && lgDensity() > 0 };
+        return { d: d, l: l, count: count, singleV: singleV, totalV: totalV, tons: totalV * lgDensity(), amount: totalV * lgPrice(), valid: d > 0 && l > 0 && count > 0 && lgDensity() > 0, formula: det.formula, outOfRange: det.outOfRange, rangeReason: det.reason };
       }
       function lgQuickVals() {
         var totalV = 0;
-        lgEntries.forEach(function (e) { totalV += logVolume(e.d, e.l); });
-        return { totalV: totalV, tons: totalV * lgDensity(), amount: totalV * lgPrice() };
+        var anyOut = false;
+        lgEntries.forEach(function (e) {
+          var det = logVolumeDetail(e.d, e.l);
+          totalV += det.v;
+          if (det.outOfRange) anyOut = true;
+        });
+        return { totalV: totalV, tons: totalV * lgDensity(), amount: totalV * lgPrice(), anyOutOfRange: anyOut };
+      }
+      function logRangeWarn(reason) {
+        return '<div class="warnbox">⚠ 超出国标公式适用范围，结果仅供参考' + (reason ? "（" + esc(reason) + "）" : "") + "。请核对检尺径和检尺长是否量错，或按最接近的规格重新检尺。</div>";
       }
       function lgPayload() {
         if (lgEntryMode === "bulk") {
           var v = lgBulkVals();
           return {
             mode: "log", species: speciesNameOf(lgSpecies.state),
-            detail: "检尺径" + fmt(v.d, 1) + "cm·材长" + fmt(v.l, 1) + "m·" + fmtCount(v.count) + "根·单根" + fmt(v.singleV, 4) + "方",
+            detail: "检尺径" + fmt(v.d, 1) + "cm·材长" + fmt(v.l, 1) + "m·" + fmtCount(v.count) + "根·单根" + fmtLogSingle(v.singleV, v.d) + "方·" + logFormulaLabel(v.formula) + (v.outOfRange ? "·超出国标范围仅供参考" : ""),
             count: v.count, volume: v.totalV, tons: v.tons, amount: v.amount,
             params: { kind: "log", species: { key: lgSpecies.state.key, customName: lgSpecies.state.customName, ff: lgSpecies.state.ff, density: lgSpecies.state.density }, entryMode: "bulk", diameter: el("lg-d").value, length: el("lg-l").value, count: el("lg-count").value, priceCubic: el("lg-price").value, entries: [] }
           };
@@ -1102,7 +1188,7 @@
         var q = lgQuickVals();
         return {
           mode: "log", species: speciesNameOf(lgSpecies.state),
-          detail: "逐根检尺共" + fmtCount(lgEntries.length) + "根（每根单独录入）·单价" + fmt(lgPrice()) + "元/方",
+          detail: "逐根检尺共" + fmtCount(lgEntries.length) + "根（每根单独录入，按 GB/T 4814-2013 四式分别计算）·单价" + fmt(lgPrice()) + "元/方" + (q.anyOutOfRange ? "·含超出国标范围的规格，仅供参考" : ""),
           count: lgEntries.length, volume: q.totalV, tons: q.tons, amount: q.amount,
           params: { kind: "log", species: { key: lgSpecies.state.key, customName: lgSpecies.state.customName, ff: lgSpecies.state.ff, density: lgSpecies.state.density }, entryMode: "quick", diameter: "", length: "", count: "", priceCubic: el("lg-price").value, entries: lgEntries.slice() }
         };
@@ -1112,13 +1198,14 @@
         var box = el("lg-bulk-result");
         if (v.valid) {
           box.innerHTML =
+            (v.outOfRange ? logRangeWarn(v.rangeReason) : "") +
             '<div class="stats">' +
-              '<div class="stat"><div class="k">单根材积（方）</div><div class="v tnum">' + fmt(v.singleV, 4) + "</div></div>" +
+              '<div class="stat"><div class="k">单根材积（方）· ' + logFormulaLabel(v.formula) + '</div><div class="v tnum">' + fmtLogSingle(v.singleV, v.d) + "</div></div>" +
               '<div class="stat"><div class="k">估算总吨数（吨）</div><div class="v tnum">' + fmt(v.tons) + "</div></div>" +
             "</div>" +
-            '<div class="amount plain"><div class="k">总方数（方）</div><div class="v tnum">' + fmt(v.totalV) + "</div></div>" +
+            '<div class="amount plain"><div class="k">总方数（方）</div><div class="v tnum">' + fmt(v.totalV, 3) + "</div></div>" +
             '<div class="amount"><div class="k">总金额（元）</div><div class="v tnum">' + (lgPrice() > 0 ? fmt(v.amount) : "—") + "</div></div>" +
-            '<p class="hint" style="margin-top:8px;">材积按国标原木材积公式（GB/T 4814）计算；吨数为按密度估算。</p>';
+            '<p class="hint" style="margin-top:8px;">材积按国标原木材积公式（GB/T 4814-2013 ' + logFormulaLabel(v.formula) + '）计算；吨数为按密度估算。</p>';
         } else {
           box.innerHTML = '<p class="hint" style="margin-top:12px; background:var(--surface2); border-radius:14px; padding:12px;">填好检尺径、材长和根数，这里立刻出总方数和总金额。</p>';
         }
@@ -1128,14 +1215,16 @@
       function renderQuick() {
         var q = lgQuickVals();
         el("lg-quick-result").innerHTML =
+          (q.anyOutOfRange ? logRangeWarn("已录原木中有超出四式适用范围的规格") : "") +
           '<div class="stats">' +
             '<div class="stat"><div class="k">已录（根）</div><div class="v tnum">' + fmtCount(lgEntries.length) + "</div></div>" +
-            '<div class="stat accent"><div class="k">总方数（方）</div><div class="v tnum">' + fmt(q.totalV) + "</div></div>" +
+            '<div class="stat accent"><div class="k">总方数（方）</div><div class="v tnum">' + fmt(q.totalV, 3) + "</div></div>" +
           "</div>" +
           '<div class="amount"><div class="k">总金额（元）</div><div class="v tnum">' + (lgPrice() > 0 ? fmt(q.amount) : "—") + "</div></div>" +
-          '<p class="hint" style="margin-top:8px;">估算总吨数 ' + fmt(q.tons) + " 吨（按密度 " + fmt(lgDensity()) + " 吨/方）；每根按国标公式（GB/T 4814）单独算方。</p>";
+          '<p class="hint" style="margin-top:8px;">估算总吨数 ' + fmt(q.tons) + " 吨（按密度 " + fmt(lgDensity()) + " 吨/方）；每根按国标公式（GB/T 4814-2013）单独算方，公式编号标在每根后面。</p>";
         el("lg-entries").innerHTML = lgEntries.map(function (e, i) {
-          return '<div class="entryrow"><span class="tnum" style="font-size:16px;"><b>第 ' + (i + 1) + " 根</b>　径 " + fmt(e.d, 1) + "cm · 长 " + fmt(e.l, 1) + "m · <b>" + fmt(logVolume(e.d, e.l), 4) + ' 方</b></span>' +
+          var det = logVolumeDetail(e.d, e.l);
+          return '<div class="entryrow"><span class="tnum" style="font-size:16px;"><b>第 ' + (i + 1) + " 根</b>　径 " + fmt(e.d, 1) + "cm · 长 " + fmt(e.l, 1) + "m · <b>" + fmtLogSingle(det.v, e.d) + " 方</b> · " + logFormulaLabel(det.formula) + (det.outOfRange ? ' · <b style="color:var(--danger);">超出国标范围，仅供参考</b>' : "") + "</span>" +
             '<button type="button" class="del" data-del="' + i + '" aria-label="删除第 ' + (i + 1) + ' 根">删除</button></div>';
         }).join("");
         el("lg-entries").querySelectorAll("[data-del]").forEach(function (b) {
@@ -1295,7 +1384,7 @@
         var t = totalsOf();
         var lines = ["林场卖树结算单", "日期：" + new Date().toLocaleDateString("zh-CN"), ""];
         batches.forEach(function (b) {
-          lines.push(b.species + "（" + MODE_LABEL[b.mode] + "） " + b.detail + " ｜ " + fmt(b.volume) + "方 ｜ " + fmt(b.tons) + "吨 ｜ " + fmt(b.amount) + "元");
+          lines.push(b.species + "（" + MODE_LABEL[b.mode] + "） " + b.detail + " ｜ " + (b.mode === "log" ? fmt(b.volume, 3) : fmt(b.volume)) + "方 ｜ " + fmt(b.tons) + "吨 ｜ " + fmt(b.amount) + "元");
         });
         lines.push("");
         lines.push("合计：" + fmtCount(t.count) + " 株/根 ｜ " + fmt(t.volume) + "方 ｜ " + fmt(t.tons) + "吨 ｜ " + fmt(t.amount) + "元");
@@ -1334,7 +1423,7 @@
         html += batches.map(function (b) {
           return '<div class="batch"><div class="head">' + esc(b.species) + " · " + MODE_LABEL[b.mode] + "</div>" +
             '<div class="detail">' + esc(b.detail) + "</div>" +
-            '<div class="nums tnum">' + fmt(b.volume) + " 方 ｜ " + fmt(b.tons) + " 吨 ｜ " + fmt(b.amount) + " 元</div>" +
+            '<div class="nums tnum">' + (b.mode === "log" ? fmt(b.volume, 3) : fmt(b.volume)) + " 方 ｜ " + fmt(b.tons) + " 吨 ｜ " + fmt(b.amount) + " 元</div>" +
             '<div class="ops"><button type="button" class="edit" data-edit="' + b.id + '">编辑（改参数）</button>' +
             '<button type="button" class="del" data-delb="' + b.id + '">删除这条</button></div></div>';
         }).join("");
