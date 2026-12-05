@@ -371,7 +371,7 @@
       <div class="gate-card">
         <h1 class="gate-title">卖树计算器</h1>
         <p class="gate-sub">木材计算器 · 卖树前先算账</p>
-        <p class="gate-desc">本软件为付费版，输入购买时获得的授权码激活后永久使用（本机有效，激活一次即可，离线可用）。</p>
+        <p class="gate-desc">本软件为付费版，输入购买时获得的授权码激活后永久使用（联网激活，一码一机，激活后本机免重复输入）。</p>
         <label class="flabel" for="lic-input">授权码</label>
         <input id="lic-input" type="text" placeholder="输入授权码，如 TC-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" />
         <p id="lic-error" class="gate-error hidden">授权码不正确，请核对后重试；没有授权码请联系卖家购买。</p>
@@ -675,187 +675,107 @@
     </div><!-- /#app -->
 
     <script>
-      /* ============ 离线授权验证（纯 JS SHA-256，不依赖 crypto.subtle） ============ */
-      function sha256Hex(ascii) {
-        function rr(v, a) { return (v >>> a) | (v << (32 - a)); }
-        var maxWord = Math.pow(2, 32);
-        var result = "";
-        var words = [];
-        var asciiBitLength = ascii.length * 8;
-        var hash = sha256Hex.h = sha256Hex.h || [];
-        var k = sha256Hex.k = sha256Hex.k || [];
-        var primeCounter = k.length;
-        var isComposite = {};
-        for (var candidate = 2; primeCounter < 64; candidate++) {
-          if (!isComposite[candidate]) {
-            for (var i = 0; i < 313; i += candidate) isComposite[i] = candidate;
-            hash[primeCounter] = (Math.pow(candidate, 0.5) * maxWord) | 0;
-            k[primeCounter++] = (Math.pow(candidate, 1 / 3) * maxWord) | 0;
-          }
-        }
-        ascii += "\x80";
-        while ((ascii.length % 64) - 56) ascii += "\x00";
-        for (var i = 0; i < ascii.length; i++) {
-          var j = ascii.charCodeAt(i);
-          if (j >> 8) return "";
-          words[i >> 2] |= j << ((3 - i) % 4) * 8;
-        }
-        words[words.length] = (asciiBitLength / maxWord) | 0;
-        words[words.length] = asciiBitLength;
-        for (var j = 0; j < words.length;) {
-          var w = words.slice(j, (j += 16));
-          var oldHash = hash;
-          hash = hash.slice(0, 8);
-          for (var i = 0; i < 64; i++) {
-            var w15 = w[i - 15], w2 = w[i - 2];
-            var a = hash[0], e = hash[4];
-            var temp1 = hash[7]
-              + (rr(e, 6) ^ rr(e, 11) ^ rr(e, 25))
-              + ((e & hash[5]) ^ (~e & hash[6]))
-              + k[i]
-              + (w[i] = i < 16 ? w[i] : (
-                  w[i - 16]
-                  + (rr(w15, 7) ^ rr(w15, 18) ^ (w15 >>> 3))
-                  + w[i - 7]
-                  + (rr(w2, 17) ^ rr(w2, 19) ^ (w2 >>> 10))
-                ) | 0);
-            var temp2 = (rr(a, 2) ^ rr(a, 13) ^ rr(a, 22))
-              + ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));
-            hash = [(temp1 + temp2) | 0].concat(hash);
-            hash[4] = (hash[4] + temp1) | 0;
-          }
-          for (var i = 0; i < 8; i++) hash[i] = (hash[i] + oldHash[i]) | 0;
-        }
-        for (var i = 0; i < 8; i++) {
-          for (var j = 3; j + 1; j--) {
-            var b = (hash[i] >> (j * 8)) & 255;
-            result += (b < 16 ? "0" : "") + b.toString(16);
-          }
-        }
-        return result;
-      }
-
+      /* ============ 联网授权验证（一码一机，服务器校验） ============ */
       (function () {
-        var VALID_HASHES = [
-          "ee6b4b94003dce099dcd8a1d5d962e873db576adbbd440688891bdc0bab52998",
-          "1937e8e7a105d420354348d8abe138d39f2ce183a0e723cb2c6efd8e1d0d782c",
-          "0a4143ff97784689b7cfb4f141b0d1db023da17fb17d53ea9335117d1b686306",
-          "489d40ff4d543045852ed31369c8a37e9af7cd9b6b03dd03474b290101964813",
-          "4a2eceec19cf914e04f3f7703b1b0e66989e786921c1f737e0395e02d50a6148",
-          "032d3b1c4a94ce3188d1568cef6bfa462271388640e77dab3ab2491c8ab72b65",
-          "66f5f5d5bde42ee893babb494c078939dad4a60a2fd92c8f46c91e18ec2985a6",
-          "bc6bf4c170c623c5afb8c164237871e6be3b389d97e5a32221b7ae4ff9c08ec0",
-          "51c8d49d8f6d84883047d915cfa299bffbff597836ea3515e179a7d49219cff7",
-          "e585f0bb1566e665b01f80368cf2a6744a8a0e5d7d94a7fabaacd163591f0601",
-          "69891f01afb05144d07ee661511a1e4149c179173aecc8c2834fdaebd3a8a0a5",
-          "60208d927c990355d8ebd8ac36b56359fffcfa7dfc37284642a74e39b8927cd5",
-          "01b82cc97eecd10b95c1e103ed678bd000fa0800b7f30ac0ca799c2c1f35b785",
-          "193e4f07d95ef01d3255b6e8d2ee30111404a26fa2d834b4b3a3d2f8510c1c36",
-          "e6873127ce46fa351d151de4f1bd7d5a3d693c5b158c98b3a44abb04b8f61dbd",
-          "647283c215585268bf1ed7b7db240294de9ed515af82590d03ba792e029ff9cc",
-          "5a9a01f8eecd1be41e828fa0a8e628377f076e7de91b3d3304aff2b2e4824645",
-          "5239df6532b53fe2a46e590864d6b0d7cd47695bfee2e16acc1726b2cf444220",
-          "05931883920c18b56ffc359d8ea7fb01c2dc7206c857f18dd486108f6e00dc0a",
-          "08fb95e3a08b34969bcae5479e1607fccabdff6bf93a48a4d652c7199003e82c",
-          "d7fe3ffa9b6ae46646bfce13db190f44a8506c9127730f23d24ebce060f333df",
-          "ff877100055f4d5e9b1b4b3e1cddec0053515829ff8167a6adc5e2b02373df19",
-          "040b49fcdbabc05c0bd9fe2a8addace0e5d8cce443e967e65a5bf926ad0887bf",
-          "73ae931d9f975b1a5e2d925314b8dc58aa797a9bd165a33c86a0f06497a7fe0f",
-          "846e69cec8f79396f5d346c029393dfcab331fa0793011a638dda1874a14d1c5",
-          "b07543dd78e7c814efd28af351285810ca8ce7bc2140d33a8094a1caecc26f9f",
-          "e93166c01e55ee9b134754e0b78839d122c40d51ac21e52543a0f18f278c175b",
-          "58655a5e94dd1446dad879a4b71c80c88d40fe9cfac799d8e960d09af872e060",
-          "a982c2c2e5d74278afd6efe4cc0162988f3617277a4db0ed5768cbff7ea6315f",
-          "9ffbd521f542539db61066f56134494a8a2d0a198dd5ab83de8db5101b1d3a0b",
-          "06bd2b973f81768ba0023ca7976c52933f743a281806b76ccbbf56207916829e",
-          "882640b852cf91ffe2d379a3fc54757a9e3c89744e533c223a6afd4189bc9cc0",
-          "1b0549076d55c164e32da3fb68f78964f85bdd6bc754fb7921dbb6243ee8f3eb",
-          "5190e6ba08151e2eaec8131c21c6aaa624e5711e6be6657655450fa4f93a6eec",
-          "2e833f5ed08a25650e2de7ac0ef84f03f349fff410676470a81d2c671f1f2230",
-          "1715c10ba7be7973677f57f0341b0d4af356efde7acc0fbff63d755810caba92",
-          "7eebdcf1ac7600d25d41f877085852cd4793f6553ae1ce7f22132f2913832bc1",
-          "c2ff189e0550907eb70cfac90dd4914e450ee6264aecb82355c7429fe006e8d4",
-          "cbea3ade9064d7541811be64913de592c717726b3f1be30705a1787540b78777",
-          "7e9c6e36b69a64ffcb8f22d6bc7bd1ed04c2dc0922f7719a7806e9107a66c7fe",
-          "5e6ce59e013b3e0bbcd4239611cbd6660aa1eb264195bfed9bc2ee5f5b9e3483",
-          "9c0185637f5b7ffb88f08c7fd5b709198a57bfedf4c4bfbe70e4ae969e185e93",
-          "a7888b848cb24ad187caec8d13bc0a64799cc7c63b9be58385fa0949108c5836",
-          "e1f0e6354f80333d67c8cb750915ed9710bcd3b5ebac43cf2394c92a3ea383ed",
-          "a7ebc6b84fd6b1c811c5e1eee969449945104c215319b613565e606c9c3b3791",
-          "efbb3dddc079f93b6eb1a44add88b6c035a11251a806328beb4c367fee213d7c",
-          "c7b0c7ffbc0adadc09b963f6aaa72d6c57d663d270bf92689c4003f01220691e",
-          "e4ddd302330f0a767d4337f83293140d17a7a4d53721bfa2f64016aebd8e495f",
-          "236a35725906bc657301d77d1087aa6d7d3cf054153c270edbf1bf3f2cc156dc",
-          "38dfb37d65d437dad7115a4e064cfc3e79a73daa86f40935bcb7f9d12de86416",
-          "570a48f01923a2110315cf87587485137153eae5fc59198db1072213bdf4b431",
-          "c0b8e571b2b64205b3f8b25f99d5bd7f7a1aab8a3aad9338b478b45b9f614a30",
-          "023a5a5756996fc45124c1269d0370778f2ac3fcc3291f3fffa04ad18a1c0f5f",
-          "53b667a3a6ce39a12c52f2754f0b75f3eb9ac6238f5089410031ba67d4c19840",
-          "f28560b5aa603e9525005989418dd81dbf0ea975974138bb5306123c494d9524",
-          "2794edf39ada8f0469317ca943cfe50459172e1ab33274e232b83a3ff27f90b5",
-          "31f87b20c40b18f894c736b99a7649ea5c8386f2efb5f89bfe6286b4568ff143",
-          "e3e53a3eef82100b46955ad695231fdbc64c81d55bb1bf68c3573ed9c679b747",
-          "bd2cde6a5946498afd362a8638540b74dba23988b21965332a7c4de43b3ace65",
-          "4ce0d35be59048fc91aa872fccd06461cfb47476b8a66f3e2f79fd651bf2906f",
-          "2c4a0d5f2a9a78f686aa86793135ce911ad9ad6a5a11a608304607a6bdfee6df",
-          "1422c25f9ddf61ff93207552804ba2d8630e9f4c7758c04592caea7dbea52250",
-          "030de269e587fccec155d83dce84cb78ef33e442bfc867310e2daa1b9153c68d",
-          "4710fee6486b680ed5cbf7b2b44dc7e41374967c5098b5b2932a89a9e3d180a8",
-          "0fb2cf7fd770e0140d949891d85a10f90652debd129d70844268cb300e6eb5ce",
-          "cab1253468a47f2e6af5fb08d99d68296ebebcd3c30a48d00b53fa04698604f1",
-          "4b1b1f30103309b53e6eb2556a71bde6cfccf18dd30901907caacf7fc7026ba7",
-          "dd6d7870735e5a9d4b48fe27dcb0d8a794062afa8167d388b29d4316d6b613ff",
-          "a66c2bb2d309e0a6ee669fe02bc2c467a3fd04c1dba2218670d97d8570c95a59",
-          "9ca6a09fc2251ad6b98113c91e95f8f1b7ecdfa658f54ada22e4a501e4f53912",
-          "3bb031500c4a234559cfbfa178e53b1dd793d7b852b750f63f3b70c6370e8359",
-          "c87e09652b6e9b39172def22d97ad902ee59e44634bc39f8a4a7b10595c4b2b8",
-          "a97494840f2a45e6a662ab945c65ce9ea089445cce1a9f177e493bc8fbf4662a",
-          "3db8038bfab3acda56ba9cd275b1047a99f3565966dd3eb1cee84e7addd4721b",
-          "f92af2df0361dec7b88deca29fd954175765b92febb181e50ac40128054180b8",
-          "104aab505724dcdb28462502bf7278ebd136cc7c475aee9fad42c58d6e45455a",
-          "b97d48e2930fafc2790424d86b149f509b43008c478df87afad97bcdb138d910",
-          "85f50cc56799765d89a7fa80d1f88e98b1aaf6e2bfeb455e5fca546d82b5afbb",
-          "8b3e9d7133e1d8738a3c6f1f6833509581db29318e52e1581f1e1011dc02429b",
-          "ebad77e7532c15ad22ede4b282ad5d04c502f24d6886e38ec2b67aadeaefec13",
-          "35884622250b969868666bc29013f5b6786bbf4c0a088f4baa6210dac3640cca",
-          "e1993f659ca4959c9cc6ec843ece80631b45e656dfcef34e64772d0ebc0d7329",
-          "096137538e8f05b21e7c7925557cbff00a2bc98adfdbe0919a21a4cbf6196bb7",
-          "0f8d9204566b74f2ca6e839ff30e3ac7717a4e281dd23db884149f486b0a75b5",
-          "a4b566e856c704a20fcf8958d36d4897cd52546a14eed207806b314bb2b221e6",
-          "d09040c431935e1efc776e1e60db7afe65628fdd65bf44365a36a158a8d0f6bf",
-          "2fb5d33560a195333e33b8f3ba9d22f14119c95706312564345ea0d64ed1a2c0",
-          "e168c6e2dedcb9883484ffb2f98810a093afce649880f265c5b896660d4422ce",
-          "c653bd8210c33a3db94eb18b3cf9f7bbe2f4a073e950cc1a51302300d0a2418c",
-          "23b6cec274625d2ffa069c55deb120254b72b63b68ba7557428e120a216eae98",
-          "0bd1f5c7ff9c3ba738dec24bc87a9a41ca845845400f3c1322a7fc4efb1efd0b",
-          "39796793d9053c9cb541a4fdffb9a7a26068d687a63d819d0fc24cf171e99070",
-          "281df19b4c25fffe062c67af21d36e9182c9ac40fe2a182dbc60ca426b10a902",
-          "45431ff39f2eaac61967529a102e7f80afefd428a56dcfa3dd63dd97fafb262e",
-          "e763a26c6871a7f2efb4783a77021b0119df424a9b3c709b8423a04af973d328",
-          "e2e72618d6db4a821277f6cf9075507cf7ef2f71a6da54c7b25ebbaaccd71661",
-          "5334724006678c3d640e2730517776a92b070c7cfc0dd14ed549118554deb385",
-          "90ec1c2fb37bbe306ae1590000bc94e89a6389ed188ebd3c91c1c736498d58f9",
-          "a02ba3118b8e9778743bef98a06bb17cb421c8d61b15f3817603e22daab08d16",
-          "b55514855dfaab444129a0975f1aaab9b48fbda2e99222e60e2134e4154ae81d"
-        ];
+        var API = "https://lo7go.dpdns.org/license/activate";
+        var PRODUCT = "timber";
+        var MSG = {
+          invalid: "授权码不正确，请核对后重试；没有授权码请联系卖家购买。",
+          other_device: "该授权码已在另一台设备激活，一码一机。如需换设备，请联系卖家 a7758658a@gmail.com 解绑",
+          revoked: "该授权码已停用，请联系卖家 a7758658a@gmail.com",
+          rate_limited: "尝试次数过多，请过几分钟再试",
+          network: "无法连接授权服务器，请检查网络后重试"
+        };
         function gateEl(id) { return document.getElementById(id); }
         function unlock() {
           gateEl("license-gate").classList.add("hidden");
           gateEl("app").classList.remove("hidden");
         }
-        var saved = null;
-        try { saved = window.localStorage.getItem("tc_activated"); } catch (e) { saved = null; }
-        if (saved && VALID_HASHES.indexOf(saved) >= 0) { unlock(); return; }
-        function attempt() {
-          var raw = gateEl("lic-input").value || "";
-          var norm = raw.replace(/[-\s]/g, "").toUpperCase();
-          var h = norm ? sha256Hex(norm) : "";
-          if (h && VALID_HASHES.indexOf(h) >= 0) {
-            try { window.localStorage.setItem("tc_activated", h); } catch (e) {}
-            unlock();
-          } else {
-            gateEl("lic-error").classList.remove("hidden");
+        function lsGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
+        function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} }
+        function lsDel(k) { try { window.localStorage.removeItem(k); } catch (e) {} }
+        /* 清除旧版离线授权键（存的是哈希，已改明文存码联网校验） */
+        lsDel("tc_activated");
+        function deviceId() {
+          var id = lsGet("lo7_device_id");
+          if (!id) {
+            id = "d-" + Date.now().toString(36) + "-" +
+              Math.random().toString(36).slice(2, 8) + "-" +
+              Math.random().toString(36).slice(2, 8);
+            lsSet("lo7_device_id", id);
           }
+          return id;
+        }
+        function fingerprint() {
+          var tz = "";
+          try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) { tz = ""; }
+          var parts = [
+            navigator.userAgent || "",
+            (window.screen ? (screen.width + "x" + screen.height) : ""),
+            tz,
+            navigator.language || ""
+          ];
+          return parts.join("|").slice(0, 120);
+        }
+        function showError(msg) {
+          var errEl = gateEl("lic-error");
+          if (msg) errEl.textContent = msg;
+          errEl.classList.remove("hidden");
+        }
+        function activate(code) {
+          return fetch(API, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              product: PRODUCT,
+              code: code,
+              device_id: deviceId(),
+              fp: fingerprint()
+            })
+          }).then(function (r) { return r.json(); });
+        }
+        /* 页面加载：本机存有授权码则联网复核。
+           服务器明确拒绝（invalid/other_device/revoked）才清码停门；
+           断网或其它情况给离线宽限——已在本机激活过的不要锁死（林场可能没信号）。 */
+        var savedCode = lsGet("tc_code_plain");
+        if (savedCode) {
+          activate(savedCode).then(function (res) {
+            if (res && res.ok) { unlock(); return; }
+            var reason = res && res.reason;
+            if (reason === "invalid" || reason === "other_device" || reason === "revoked") {
+              lsDel("tc_code_plain");
+              showError(MSG[reason]);
+            } else {
+              unlock();
+            }
+          }).catch(function () {
+            unlock();
+          });
+        }
+        var busy = false;
+        function attempt() {
+          if (busy) return;
+          var code = (gateEl("lic-input").value || "").replace(/^\s+|\s+$/g, "");
+          if (!code) { showError(MSG.invalid); return; }
+          busy = true;
+          var btn = gateEl("lic-btn");
+          btn.disabled = true;
+          activate(code).then(function (res) {
+            busy = false;
+            btn.disabled = false;
+            if (res && res.ok) {
+              lsSet("tc_code_plain", code);
+              gateEl("lic-error").classList.add("hidden");
+              unlock();
+            } else {
+              var reason = res && res.reason;
+              showError(MSG[reason] || MSG.invalid);
+            }
+          }).catch(function () {
+            busy = false;
+            btn.disabled = false;
+            showError(MSG.network);
+          });
         }
         gateEl("lic-btn").addEventListener("click", attempt);
         gateEl("lic-input").addEventListener("keydown", function (e) {
